@@ -1806,7 +1806,6 @@ function DisplayComic(direction = null, notFoundBehavior = 'nearest')
             statusEl.textContent = `Strip van ${dateParts.day}-${dateParts.month}-${dateParts.year} geladen`;
           }
           setComicStatus('idle');
-          document.getElementById('comic-date').textContent = DATE_UTILS.formatLongDate(comicDate);
           noteDisplayedComic(comicDate);
           // Opened while already holding the phone sideways
           if (!direction && !isFullscreenActive() && VIEW_MODE.isPhone() && VIEW_MODE.isDeviceLandscape()) {
@@ -1834,7 +1833,6 @@ function DisplayComic(direction = null, notFoundBehavior = 'nearest')
       comicImg.classList.remove('loading');
       comicImg.src = ""; // Clear the image
       committedComic = null;
-      document.getElementById('comic-date').textContent = DATE_UTILS.formatLongDate(comicDate);
       comicImg.alt = "Kan strip niet laden. Probeer het later opnieuw.";
       // The error panel is not visible behind the fullscreen view
       if (isFullscreenActive()) Rotate();

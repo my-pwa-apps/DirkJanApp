@@ -25,20 +25,6 @@
     display: none;
 }
 
-.comic-date {
-    display: table;
-    margin: 0 auto 16px;
-    padding: 4px 14px;
-    border-radius: 999px;
-    background: rgba(0, 0, 0, 0.6);
-    color: #fff;
-    font-size: 14px;
-}
-
-.comic-date:empty {
-    display: none;
-}
-
 .offline-page {
     display: flex;
     flex-direction: column;
