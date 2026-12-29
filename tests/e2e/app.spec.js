@@ -102,10 +102,12 @@ test('startup fetches only the displayed image and reuses latest discovery metad
   expect(result.errors).toEqual([]);
 });
 
-test('background discovery probes only one date and explicit latest search reuses the missing result', async ({ page }) => {
+test('background discovery stops at the first published comic and later searches reuse the misses', async ({ page }) => {
   const result = await openApp(page, { unavailableDates: ['20260508'] });
   await expect(page.locator('#comic-announcer')).toHaveText(/02-05-2026 geladen/);
-  expect(result.proxyRequests.some(url => /2026050[5-7]/.test(url))).toBe(false);
+  await expect(page.locator('#DatePicker')).toHaveAttribute('max', '2026-05-07');
+  expect(result.proxyRequests.some(url => /2026050[4-6]/.test(url))).toBe(false);
+  await expect(page.locator('#comic-date')).toHaveText('zaterdag 2 mei 2026');
   await page.getByRole('button', { name: 'Nieuwste' }).click();
   await expect(page.locator('#comic-announcer')).toHaveText(/07-05-2026 geladen/);
   expect(result.proxyRequests.filter(url => url === 'https://dirkjan.nl/cartoon/20260508')).toHaveLength(1);

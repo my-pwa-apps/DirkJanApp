@@ -107,8 +107,20 @@
       return Array.from(new Set(normalized)).sort();
     }
 
+    /**
+     * Formats a comic date for readers, e.g. "dinsdag 29 december 2026".
+     * @param {string|Date} value
+     * @returns {string}
+     */
+    function formatLongDate(value) {
+      const date = parseLocalDate(value);
+      if (!date) return '';
+      return date.toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    }
+
     return Object.freeze({
       getCurrentDate,
+      formatLongDate,
       parseLocalDate,
       isComicPublishDate,
       moveToComicPublishDate,

@@ -20,7 +20,9 @@ const HOP_BY_HOP_HEADERS = new Set([
 ]);
 
 const HTML_CACHE_TTL = 600;
-const MISSING_COMIC_CACHE_TTL = 60;
+const MISSING_COMIC_CACHE_TTL = 900;
+const RECENT_COMIC_CACHE_TTL = 6 * 3600;
+const PUBLISHED_COMIC_CACHE_TTL = 30 * 86400;
 const UPSTREAM_COOLDOWN_SECONDS = 60;
 const ARCHIVE_AGE_MS = 7 * 86400 * 1000;
 const IMAGE_CACHE_TTL = 86400;
@@ -572,11 +574,17 @@ function sanitizeUpstreamResponse(upstreamResponse) {
 
 function getCacheTtl(targetUrl) {
   const pathname = targetUrl.pathname.toLowerCase();
+  const date = pathname.match(/\/cartoon\/(\d{4})(\d{2})(\d{2})/)?.slice(1).join('-');
+  const archived = Boolean(date) && Date.parse(date) < Date.now() - ARCHIVE_AGE_MS;
+
+  // Published DirkJan comics practically never change; spare the source site
+  if (isComicResource(targetUrl)) {
+    if (pathname.startsWith('/wp-content/uploads/') || archived) return PUBLISHED_COMIC_CACHE_TTL;
+    return RECENT_COMIC_CACHE_TTL;
+  }
 
   if (pathname.includes('/cartoon/')) {
-    const date = pathname.match(/\/cartoon\/(\d{4})(\d{2})(\d{2})/)?.slice(1).join('-');
-    if (date && Date.parse(date) < Date.now() - ARCHIVE_AGE_MS) return IMAGE_CACHE_TTL;
-    return HTML_CACHE_TTL;
+    return archived ? IMAGE_CACHE_TTL : HTML_CACHE_TTL;
   }
 
   if (pathname.includes('/wp-content/uploads/')) {

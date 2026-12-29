@@ -1,9 +1,14 @@
 // Service Worker for DirkJan PWA
 // Cache versioning - increment when you need to force cache refresh
-const CACHE_VERSION = 'v182';
+const CACHE_VERSION = 'v183';
 const CACHE_NAME = `dirkjan-cache-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `dirkjan-runtime-${CACHE_VERSION}`;
 const IMAGE_CACHE = `dirkjan-images-${CACHE_VERSION}`;
+// Published comics never change, so this cache survives app updates
+const COMIC_CACHE = 'dirkjan-comics-v1';
+const MAX_COMIC_CACHE_SIZE = 80;
+const PROXY_HOST = 'corsproxy.garfieldapp.workers.dev';
+const ARCHIVE_AGE_MS = 7 * 86400000;
 
 // Assets to cache immediately on install
 const PRECACHE_ASSETS = [
@@ -16,6 +21,8 @@ const PRECACHE_ASSETS = [
   './comic-loader.js',
   './toolbar.js',
   './animation-utils.js',
+  './latest-comic.js',
+  './view-mode.js',
   './app.js',
   './manifest.webmanifest',
   './dirk-jan-tekst.svg',
@@ -47,7 +54,7 @@ self.addEventListener('activate', event => {
       .then(cacheNames => {
         return Promise.all(
           cacheNames
-            .filter(cache => cache !== CACHE_NAME && cache !== RUNTIME_CACHE && cache !== IMAGE_CACHE)
+            .filter(cache => cache !== CACHE_NAME && cache !== RUNTIME_CACHE && cache !== IMAGE_CACHE && cache !== COMIC_CACHE)
             .map(cache => caches.delete(cache))
         );
       })
@@ -87,9 +94,41 @@ self.addEventListener('fetch', event => {
     return;
   }
 
+  // Strategy: Cache First for published comics, sparing the source site on re-reads
+  if (url.hostname === PROXY_HOST && isImmutableComic(url)) {
+    event.respondWith(cacheFirstComic(request));
+    return;
+  }
+
   // Strategy: Network First for API calls and external resources
   event.respondWith(networkFirstStrategy(request, RUNTIME_CACHE, null, MAX_RUNTIME_CACHE_SIZE));
 });
+
+/** Comic images and metadata older than a week never change */
+function isImmutableComic(url) {
+  if (url.pathname === '/-/comic-metadata') {
+    const match = url.searchParams.get('date')?.match(/^(\d{4})(\d{2})(\d{2})$/);
+    return Boolean(match) && Date.parse(`${match[1]}-${match[2]}-${match[3]}`) < Date.now() - ARCHIVE_AGE_MS;
+  }
+  return url.pathname === '/' && url.search.includes(encodeURIComponent('dirkjan.nl/wp-content/uploads/'));
+}
+
+async function cacheFirstComic(request) {
+  const cache = await caches.open(COMIC_CACHE);
+  const cachedResponse = await cache.match(request);
+  if (cachedResponse) return cachedResponse;
+
+  const networkResponse = await fetchWithTimeout(request);
+  // Never keep an error or challenge page: this cache survives app updates
+  const expectedType = new URL(request.url).pathname === '/-/comic-metadata' ? 'application/json' : 'image/';
+  if (networkResponse.status === 200 && networkResponse.headers.get('content-type')?.startsWith(expectedType)) {
+    // Storage quota errors must not stop the comic from showing
+    await cache.put(request, networkResponse.clone())
+      .then(() => enforceCacheLimit(cache, MAX_COMIC_CACHE_SIZE))
+      .catch(() => {});
+  }
+  return networkResponse;
+}
 
 // Cache First Strategy - for app shell
 async function cacheFirstStrategy(request, cacheName) {

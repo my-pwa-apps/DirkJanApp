@@ -52,8 +52,8 @@ The comic origin can return nginx HTTP 429 responses during browsing bursts. The
 ### Shared edge caching
 
 - The HTML and metadata routes reuse the same public comic-page cache. Metadata keys include only the date, so query ordering and extra parameters do not fragment it.
-- Successful dated pages and metadata are cached for 10 minutes, or 24 hours when the comic date is more than seven days old. Public image responses are cached for 24 hours.
-- Missing metadata is cached for only 60 seconds, including WordPress `error404` pages returned as HTTP 200. Malformed pages and non-image error bodies are not put in long-lived comic caches.
+- Successful DirkJan pages and metadata are cached for 6 hours, or 30 days when the comic date is more than seven days old. Comic images are cached for 30 days. Other shared-proxy hosts keep their previous cache times.
+- Missing metadata is cached for 15 minutes, including WordPress `error404` pages returned as HTTP 200. Malformed pages and non-image error bodies are not put in long-lived comic caches.
 - Comic bodies are bounded to 25 MiB, including responses without `Content-Length`. Cookie-bearing, private, `no-store`, and differently negotiated responses are not shared. Upstream comic subrequests bypass the implicit fetch cache; only validated responses enter the explicit cache.
 - Browser `no-cache`/`no-store` request headers do not force public comic cache misses. Other shared-proxy hosts retain their previous cache behavior.
 
@@ -67,7 +67,9 @@ The loader coalesces identical in-flight requests within a tab, including their 
 
 Cooldown expiry is persisted through the storage adapter, so other tabs and reloads respect it. An HTTP 429 without usable `Retry-After` starts a 60-second cooldown; numeric and HTTP-date values are honored. Cached metadata remains usable. Short server-requested waits can still recover automatically: retries are bounded to two, with 1.5-second exponential backoff and a five-second maximum wait. Longer waits show the recovery controls without retrying early.
 
-Automatic adjacent-comic preloads have been removed. Background latest discovery probes only the newest candidate; a full backward search happens only for explicit latest navigation or latest startup mode. Failed network/service requests stop discovery rather than probing additional dates. A successful latest-mode startup therefore needs one metadata request and one image request, with no speculative image requests.
+Automatic adjacent-comic preloads have been removed. The newest-comic search (`latest-comic.js`) remembers published and missing dates across visits: once the newest comic is known, only the first unpublished date is re-checked, at most hourly in the background and every 15 minutes when the reader asks for it. Failed network/service requests stop the search rather than probing additional dates.
+
+Rapid browsing only requests the comic the reader stops on, key auto-repeat is ignored, and gestures that start on controls or scroll the page do not navigate. The service worker serves comic images and week-old metadata cache-first from `dirkjan-comics-v1`, which survives app updates (80 entries).
 
 ## Hosting Decision
 

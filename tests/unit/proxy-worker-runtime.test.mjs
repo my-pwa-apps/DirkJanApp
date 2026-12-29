@@ -201,7 +201,7 @@ test('readers and metadata/HTML routes share public comic pages with canonical k
   const first = await worker.fetch(new Request(url, { headers: { origin: 'https://dirkjanapp.pages.dev' } }), ENV, ctx);
   await Promise.all(waits.splice(0));
   assert.equal(first.status, 200);
-  assert.equal(first.headers.get('cache-control'), 'public, max-age=86400');
+  assert.equal(first.headers.get('cache-control'), 'public, max-age=2592000');
   const metadata = await worker.fetch(new Request('https://proxy.example/-/comic-metadata?date=20200117', {
     headers: { origin: 'https://garfieldapp.pages.dev', 'cache-control': 'no-cache' }
   }), ENV, ctx);
@@ -239,7 +239,7 @@ test('public images without Content-Length are cached but unknown oversized stre
     headers: { 'cache-control': 'no-cache' }
   }), ENV, ctx);
   assert.equal(first.headers.get('content-length'), '500');
-  assert.equal(cached.headers.get('cache-control'), 'public, max-age=86400');
+  assert.equal(cached.headers.get('cache-control'), 'public, max-age=2592000');
   assert.equal(cached.headers.get('x-proxy-cache'), 'HIT');
   assert.equal((await cached.arrayBuffer()).byteLength, 500);
   assert.equal(upstreamCount, 1);
@@ -288,11 +288,11 @@ test('missing metadata is cached briefly and can become available after expiry',
   await Promise.all(waits.splice(0));
   assert.equal((await worker.fetch(request, ENV, ctx)).status, 404);
   assert.equal(attempts, 1);
-  t.mock.timers.tick(61000);
+  t.mock.timers.tick(901000);
   const found = await worker.fetch(request, ENV, ctx);
   await Promise.all(waits);
   assert.equal(found.status, 200);
-  assert.equal(found.headers.get('cache-control'), 'public, max-age=600');
+  assert.equal(found.headers.get('cache-control'), 'public, max-age=21600');
   assert.equal(attempts, 2);
 });
 
@@ -317,7 +317,7 @@ test('soft 404 pages and non-image error bodies never poison long-lived comic ca
   const request = new Request('https://proxy.example/-/comic-metadata?date=20200101');
   assert.equal((await worker.fetch(request, ENV, ctx)).status, 404);
   await Promise.all(waits.splice(0));
-  t.mock.timers.tick(61000);
+  t.mock.timers.tick(901000);
   assert.equal((await worker.fetch(request, ENV, ctx)).status, 200);
   await Promise.all(waits.splice(0));
   assert.equal(pageAttempts, 2);

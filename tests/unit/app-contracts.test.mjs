@@ -86,8 +86,8 @@ test('random shortcut is applied before latest-startup discovery', () => {
 
 test('latest comic lookup starts from today instead of the future date picker maximum', () => {
   assert.match(appSource, /\} = DATE_UTILS/);
-  assert.match(appSource, /function discoverLatestAvailableComic\(background = false\)/);
-  assert.match(appSource, /return findLatestAvailableComic\(latestCandidate, searchMinDate\)/);
+  assert.match(appSource, /async function discoverLatestAvailableComic\(background = false\)/);
+  assert.match(appSource, /await latestFinder\.find\(\{ explicit: !background \}\)/);
   assert.match(appSource, /START_LATEST: 'startlatest'/);
   assert.match(appSource, /START_MODE: 'startmode'/);
   assert.match(appSource, /function getStartupMode\(\)/);

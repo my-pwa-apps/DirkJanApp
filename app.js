@@ -35,6 +35,14 @@ const CONFIG = Object.freeze({
     maxEntries: 100
   }),
   
+  // Source-site protection
+  LATEST_PROBE: Object.freeze({
+    backgroundTtlMs: 3600000,          // Unpublished date is re-checked automatically after this
+    explicitTtlMs: 15 * 60000          // ...or sooner when the reader asks for the newest comic
+  }),
+  RAPID_NAV_WINDOW_MS: 400,            // Navigation faster than this counts as rapid browsing
+  RAPID_NAV_SETTLE_MS: 300,            // Wait before fetching while browsing rapidly
+
   // Swipe detection
   SWIPE_MIN_DISTANCE: 50,              // Minimum swipe distance in px
   SWIPE_MAX_TIME: 500,                 // Maximum swipe time in ms
@@ -48,7 +56,7 @@ const CONFIG = Object.freeze({
   MIN_IMAGE_SIZE: 400,                 // Minimum valid image size in bytes
   
   // Image scaling
-  ROTATED_IMAGE_SCALE: 0.9,            // Scale factor for rotated images (90%)
+  ROTATED_IMAGE_SCALE: 0.95,           // Fraction of the screen a fullscreen comic fills
   
   // Comic dates
   COMIC_START_DATE: "2015/05/04",      // First DirkJan comic date
@@ -69,7 +77,8 @@ const CONFIG = Object.freeze({
     KEYBOARD_HINT: 'keyboardHintSeen',
     DARK_MODE: 'darkmode',
     SHUFFLE: 'shuffle',
-    COMIC_COOLDOWN: 'comicCooldownUntil'
+    COMIC_COOLDOWN: 'comicCooldownUntil',
+    LATEST_COMIC: 'latestComic'
   })
 });
 
@@ -363,7 +372,12 @@ let notFoundRetries = 0;        // Prevents infinite 404 recursion
 let currentComicObjectUrl = null;
 let comicBlobCache = null;
 let fullscreenControlsBound = false;
+let fullscreenTapExits = false;
 let lastSwipeTime = 0;
+let swipeBlocked = false;
+let lastDisplayTime = 0;
+let displayCount = 0;
+let cooldownTimer = null;
 
 function getComicBlobCache() {
   if (!comicBlobCache) {
@@ -394,12 +408,29 @@ function setComicStatus(state, message = '') {
   const latestButton = document.getElementById('latestComic');
   if (!panel || !messageElement) return;
 
+  clearInterval(cooldownTimer);
+  const countdown = document.getElementById('comic-countdown');
+  if (countdown) countdown.textContent = '';
   const visible = state !== 'idle';
   panel.hidden = !visible;
   panel.className = `comic-status${visible ? ` is-${state}` : ''}`;
   messageElement.textContent = message;
   if (retryButton) retryButton.disabled = state === 'loading';
   if (latestButton) latestButton.disabled = state === 'loading';
+}
+
+/** Counts down the source-site cooldown so readers know when retrying will work. */
+function showCooldownStatus() {
+  setComicStatus('failed', 'De stripwebsite ontvangt te veel verzoeken. Wacht even en probeer het opnieuw.');
+  const countdown = document.getElementById('comic-countdown');
+  if (!countdown) return;
+  const update = () => {
+    const seconds = Math.ceil(comicRequests.remainingCooldownMs() / 1000);
+    countdown.textContent = seconds > 0 ? ` Kan weer over ${seconds} s.` : ' Je kunt het nu opnieuw proberen.';
+    if (seconds <= 0) clearInterval(cooldownTimer);
+  };
+  update();
+  cooldownTimer = setInterval(update, 1000);
 }
 
 /**
@@ -753,11 +784,11 @@ async function Share() {
   // Snapshot the comic on screen so a navigation mid-share cannot change what is shared
   const comic = committedComic;
   if (!comic) {
-    alert('Sorry, er is geen strip beschikbaar om te delen.');
+    showNotification('Er is nog geen strip om te delen.', true);
     return;
   }
 
-  const shareText = `Bekijk deze DirkJan-strip van ${comic.date}!`;
+  const shareText = `Bekijk deze DirkJan-strip van ${DATE_UTILS.formatLongDate(comic.date)}!`;
   const shareUrl = new URL('./', window.location.href).href;
   const isAndroid = /Android/i.test(navigator.userAgent);
 
@@ -949,7 +980,7 @@ function fallbackShare(text, url, imageUrl) {
 	
 	if (navigator.clipboard && navigator.clipboard.writeText) {
 		navigator.clipboard.writeText(shareContent).then(() => {
-			alert('Link en afbeeldings-URL gekopieerd naar klembord!');
+			showNotification('Link gekopieerd naar het klembord.');
 		}).catch(() => {
 			// Final fallback - show the content to copy manually
 			showShareDialog(shareContent);
@@ -965,10 +996,7 @@ function fallbackShare(text, url, imageUrl) {
  * @param {string} content - Content to share
  */
 function showShareDialog(content) {
-	const userCopied = prompt('Kopieer deze tekst om de strip te delen:\n\n(Tip: Selecteer alles met Ctrl+A, kopieer met Ctrl+C)', content);
-	if (userCopied !== null) {
-		alert('Bedankt voor het delen van DirkJan!');
-	}
+	prompt('Kopieer deze tekst om de strip te delen:\n\n(Tip: Selecteer alles met Ctrl+A, kopieer met Ctrl+C)', content);
 }
 
 // ========================================
@@ -1004,55 +1032,47 @@ function getStartupMode() {
   return 'today';
 }
 
-/**
- * Finds the latest available comic by starting at startDate and going backwards
- * @param {Date} startDate - The date to start searching from
- * @param {Date} minDate - The minimum date to search back to (today)
- * @returns {Promise<Date>} The date of the latest available comic
- */
-async function findLatestAvailableComic(startDate, minDate) {
-  let testDate = new Date(startDate);
-  const minTime = minDate.getTime();
-  
-  while (testDate.getTime() >= minTime) {
-    // Skip Sundays (no comic dates)
-    if (!isComicPublishDate(testDate)) {
-      testDate = moveToComicPublishDate(testDate, -1);
-      continue;
+const latestFinder = LATEST_COMIC.createLatestComicFinder({
+  ...CONFIG.LATEST_PROBE,
+  dates: DATE_UTILS,
+  load: () => STORAGE.getJSON(CONFIG.STORAGE_KEYS.LATEST_COMIC, {}),
+  save: state => STORAGE.set(CONFIG.STORAGE_KEYS.LATEST_COMIC, JSON.stringify(state)),
+  async exists(date) {
+    const { year, month, day } = UTILS.formatDate(date);
+    const dateStr = `${year}${month}${day}`;
+    try {
+      const comicData = await fetchComicData(dateStr, `https://dirkjan.nl/cartoon/${dateStr}`);
+      return !comicData.notFound && Boolean(comicData.imageUrl);
+    } catch (error) {
+      if (error.name === 'NotFoundError') return false;
+      throw error;
     }
-    
-    // Format the date for the URL
-    const d = testDate.getDate();
-    const m = testDate.getMonth() + 1;
-    const y = testDate.getFullYear();
-    const formattedMonth = ("0" + m).slice(-2);
-    const formattedDay = ("0" + d).slice(-2);
-    const dateStr = `${y}${formattedMonth}${formattedDay}`;
-    
-    const comicData = await fetchComicData(dateStr, `https://dirkjan.nl/cartoon/${dateStr}`);
-    if (!comicData.notFound && comicData.imageUrl) {
-      latestAvailableDate = new Date(testDate);
-      updateDatePickerMax(latestAvailableDate);
-      return testDate;
-    }
-    
-    // Go back one day
-    testDate.setDate(testDate.getDate() - 1);
   }
-  
-  return minDate;
-}
+});
 
 /**
  * Finds the latest available comic in the current prepublication window
- * @param {boolean} background - Probe only the newest candidate without scanning
- * @returns {Promise<Date>} The latest available comic date or search minimum
+ * @param {boolean} background - Automatic check, which trusts recent answers for longer
+ * @returns {Promise<Date>} The newest published comic
  */
-function discoverLatestAvailableComic(background = false) {
-  const latestCandidate = getLatestComicCandidateDate();
-  const searchMinDate = new Date(latestCandidate);
-  searchMinDate.setDate(searchMinDate.getDate() - (background ? 0 : 7));
-  return findLatestAvailableComic(latestCandidate, searchMinDate);
+async function discoverLatestAvailableComic(background = false) {
+  const found = await latestFinder.find({ explicit: !background });
+  if (!found) return getStartupComicDate();
+  latestAvailableDate = new Date(found);
+  updateDatePickerMax(latestAvailableDate);
+  return found;
+}
+
+/**
+ * Remembers a displayed comic and, when the reader reaches the newest known one,
+ * checks whether a newer one has been published
+ * @param {string} dateString - Displayed comic date (YYYY-MM-DD)
+ */
+function noteDisplayedComic(dateString) {
+  const shown = parseLocalDate(dateString);
+  if (shown < (latestFinder.known() || getStartupComicDate())) return;
+  latestFinder.remember(shown);
+  discoverLatestAvailableComic(true).then(() => CompareDates()).catch(() => {});
 }
 
 /**
@@ -1108,6 +1128,7 @@ function onLoad()
   
   const formattedmaxDate = maxDateParts.year+'-'+maxDateParts.month+'-'+maxDateParts.day;
   document.getElementById("DatePicker").setAttribute("max", formattedmaxDate);
+  latestAvailableDate = latestFinder.known() || undefined;
   
   const startupMode = getStartupMode();
   const showFavsChecked = document.getElementById("showfavs").checked;
@@ -1123,7 +1144,12 @@ function onLoad()
 
   if(startupMode === 'latest' && !showFavsChecked)
 	{
+    setComicStatus('loading', 'Nieuwste strip zoeken...');
+    // If the check fails, fall back to the newest comic already known
+    currentselectedDate = latestFinder.known() || currentselectedDate;
     discoverLatestAvailableComic().then(latestDate => {
+      // The reader may have navigated while the search was running
+      if (displayCount) return;
       currentselectedDate = latestDate;
       CompareDates();
       DisplayComic(null, 'nearest');
@@ -1520,18 +1546,25 @@ function CurrentClick()
     const favslength = favs.length - 1;
     if (favslength >= 0) currentselectedDate = parseLocalDate(favs[favslength]) || currentselectedDate;
   } else {
-    if (!latestAvailableDate) {
-      discoverLatestAvailableComic().then(latestDate => {
-        currentselectedDate = latestDate;
+    // Cheap when recently checked: only unknown or expired dates are requested
+    const startedAt = displayCount;
+    setComicStatus('loading', 'Nieuwste strip zoeken...');
+    discoverLatestAvailableComic().then(latestDate => {
+      if (displayCount !== startedAt) return;
+      if (committedComic?.date === formattedDate && parseLocalDate(formattedDate) >= latestDate) {
+        setComicStatus('idle');
         CompareDates();
-        DisplayComic('morph', 'nearest');
-      }).catch(() => {
-        showNotification('De nieuwste strip kon niet worden opgezocht. Wacht even en probeer opnieuw.', true);
-      });
-      return;
-    }
-    // Go to the latest available comic date without falling into future dates
-    currentselectedDate = new Date(latestAvailableDate);
+        showNotification('Dit is al de nieuwste strip.');
+        return;
+      }
+      currentselectedDate = new Date(latestDate);
+      CompareDates();
+      DisplayComic('morph', 'nearest');
+    }).catch(() => {
+      if (displayCount === startedAt) setComicStatus('idle');
+      showNotification('De nieuwste strip kon niet worden opgezocht. Wacht even en probeer opnieuw.', true);
+    });
+    return;
   }
   CompareDates();
   DisplayComic('morph', 'nearest');
@@ -1568,7 +1601,9 @@ function DateChange(event)
   const mainDatePicker = document.getElementById('DatePicker');
   const selectedDate = event?.target?.value || mainDatePicker?.value;
   
-  if (selectedDate) {
+  // Typing a year yields dates like 0002-05-02 on every keystroke; wait for a real one
+  const parsed = selectedDate && parseLocalDate(selectedDate);
+  if (parsed && parsed >= parseLocalDate(comicstartDate)) {
     currentselectedDate = clampToLatestComicCandidate(selectedDate);
     CompareDates();
     DisplayComic('morph', 'nearest');
@@ -1607,6 +1642,8 @@ function DisplayComic(direction = null, notFoundBehavior = 'nearest')
     if (comicImg) comicImg.classList.remove('loading');
     isAnimating = false;
     notFoundRetries++;
+    // Skipping a missing date is not rapid browsing
+    lastDisplayTime = 0;
 
     if (notFoundRetries > 10) {
       notFoundRetries = 0;
@@ -1616,9 +1653,7 @@ function DisplayComic(direction = null, notFoundBehavior = 'nearest')
     }
 
     if (notFoundBehavior === 'random') {
-      const start = new Date(comicstartDate);
-      const end = getCurrentDate();
-      currentselectedDate = new Date(start.getTime() + Math.random() * (end.getTime() - start.getTime()));
+      currentselectedDate = pickRandomComicDate();
       CompareDates();
       DisplayComic('morph', 'random');
       return;
@@ -1661,7 +1696,6 @@ function DisplayComic(direction = null, notFoundBehavior = 'nearest')
   // Get comic elements
   const comicImg = document.getElementById("comic");
   const wrapper = document.getElementById('comic-wrapper');
-  const rotatedComic = isFullscreenActive() ? document.getElementById('rotated-comic') : null;
   comicImg.alt = `DirkJan strip van ${dateParts.day}-${dateParts.month}-${dateParts.year} laden`;
   setComicStatus(direction ? 'idle' : 'loading', direction ? '' : 'Strip laden...');
   
@@ -1679,8 +1713,14 @@ function DisplayComic(direction = null, notFoundBehavior = 'nearest')
   const fetchSignal = currentFetchController.signal;
   const comicDate = formattedDate;
   let pendingImageUrl = null;
+
+  // Rapid browsing only requests the comic the reader stops on
+  displayCount++;
+  const settleDelay = Date.now() - lastDisplayTime < CONFIG.RAPID_NAV_WINDOW_MS ? CONFIG.RAPID_NAV_SETTLE_MS : 0;
+  lastDisplayTime = Date.now();
   
-  fetchComicData(formattedComicDate, url, fetchSignal)
+  (settleDelay ? COMIC_LOADER.delay(settleDelay, fetchSignal) : Promise.resolve())
+    .then(() => fetchComicData(formattedComicDate, url, fetchSignal))
     .then(function(comicData)
 	{
       if (fetchSignal.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -1733,6 +1773,8 @@ function DisplayComic(direction = null, notFoundBehavior = 'nearest')
         committedComic = Object.freeze({ date: comicDate, imageUrl: pendingImageUrl, objectUrl: displayUrl });
         
         const animateTransition = () => {
+          // Looked up now: the phone may have been turned while the comic was loading
+          const rotatedComic = isFullscreenActive() ? document.getElementById('rotated-comic') : null;
           const hasPortraitSrc = comicImg.src && comicImg.src !== window.location.href;
           const hasRotatedSrc = Boolean(rotatedComic?.src);
           if (direction && (hasRotatedSrc || hasPortraitSrc)) {
@@ -1764,6 +1806,12 @@ function DisplayComic(direction = null, notFoundBehavior = 'nearest')
             statusEl.textContent = `Strip van ${dateParts.day}-${dateParts.month}-${dateParts.year} geladen`;
           }
           setComicStatus('idle');
+          document.getElementById('comic-date').textContent = DATE_UTILS.formatLongDate(comicDate);
+          noteDisplayedComic(comicDate);
+          // Opened while already holding the phone sideways
+          if (!direction && !isFullscreenActive() && VIEW_MODE.isPhone() && VIEW_MODE.isDeviceLandscape()) {
+            Rotate();
+          }
 
           if (previousComicObjectUrl && previousComicObjectUrl !== displayUrl) {
             URL.revokeObjectURL(previousComicObjectUrl);
@@ -1786,14 +1834,19 @@ function DisplayComic(direction = null, notFoundBehavior = 'nearest')
       comicImg.classList.remove('loading');
       comicImg.src = ""; // Clear the image
       committedComic = null;
+      document.getElementById('comic-date').textContent = DATE_UTILS.formatLongDate(comicDate);
       comicImg.alt = "Kan strip niet laden. Probeer het later opnieuw.";
+      // The error panel is not visible behind the fullscreen view
+      if (isFullscreenActive()) Rotate();
       const offline = navigator.onLine === false;
+      if (!offline && error.name === 'RateLimitError') {
+        showCooldownStatus();
+        return;
+      }
       setComicStatus(
         offline ? 'offline' : 'failed',
         offline
           ? 'Je bent offline. Maak opnieuw verbinding en probeer het nog eens.'
-          : error.name === 'RateLimitError'
-          ? 'De stripwebsite ontvangt te veel verzoeken. Wacht even en probeer het opnieuw.'
           : 'De strip kon niet worden geladen. Probeer het opnieuw.'
       );
     });
@@ -1893,12 +1946,12 @@ function CompareDates() {
       ? normalizeDate(latestAvailableDate)
       : Math.max(normalizeDate(getStartupComicDate()), currentTime);
   
-  // Calculate button states
+  // Calculate button states. "Nieuwste" stays available so readers can re-check for a new comic.
   const buttonStates = {
     First: currentTime <= startDate,
     Previous: currentTime <= startDate,
     Next: currentTime >= endDate,
-    Current: Boolean(latestAvailableDate) && currentTime >= endDate && !showFavsChecked,
+    Current: false,
     Random: showFavsChecked && favs.length <= 1
   };
   
@@ -1933,8 +1986,9 @@ let isRotating = false;
 /**
  * Toggles landscape fullscreen mode for the comic
  * Handles both entering and exiting fullscreen, with swipe support
+ * @param {boolean} [tapExits=false] - Whether a tap closes the view (tap-opened views)
  */
-function Rotate() {
+function Rotate(tapExits = false) {
   // Prevent rapid double-calls
   if (isRotating) {
     return;
@@ -2089,6 +2143,10 @@ function Rotate() {
           
           // Show toolbar after positioning
           toolbar.style.visibility = 'visible';
+        } else {
+          // Nothing saved yet (first visit opened sideways)
+          toolbar.style.visibility = 'visible';
+          positionToolbarCentered(toolbar, true);
         }
       }
     }, 250);
@@ -2123,16 +2181,17 @@ function Rotate() {
     document.body.style.overflow = 'hidden';
 
     bindFullscreenControls(overlay, clonedComic);
+    fullscreenTapExits = tapExits;
     CompareDates();
     window.addEventListener('resize', handleRotatedViewResize);
     window.addEventListener('orientationchange', handleRotatedViewResize);
 
+    // Also re-fits comics that arrive while the view is already open
+    clonedComic.onload = function() {
+      maximizeRotatedImage(clonedComic);
+    };
     if (clonedComic.complete) {
       maximizeRotatedImage(clonedComic);
-    } else {
-      clonedComic.onload = function() {
-        maximizeRotatedImage(clonedComic);
-      };
     }
   }
   
@@ -2164,8 +2223,9 @@ function bindFullscreenControls(overlay, clonedComic) {
     }, { passive: true });
   };
 
+  // Only a tap-opened view closes on tap; a rotation-opened view closes by rotating back
   const exitFullscreen = () => {
-    if (Date.now() - lastSwipeTime < CONFIG.SWIPE_CLICK_DEBOUNCE_MS) return;
+    if (!fullscreenTapExits || Date.now() - lastSwipeTime < CONFIG.SWIPE_CLICK_DEBOUNCE_MS) return;
     Rotate();
   };
 
@@ -2223,8 +2283,7 @@ function handleTouchStart(e) {
 	touchStartX = touch.clientX;
 	touchStartY = touch.clientY;
 	touchStartTime = Date.now();
-	
-	if (!isFullscreenActive() && !document.getElementById("swipe").checked) return;
+	swipeBlocked = VIEW_MODE.isSwipeBlocked(e);
 }
 
 /**
@@ -2233,6 +2292,7 @@ function handleTouchStart(e) {
  * @param {TouchEvent} e - Touch event
  */
 function handleTouchMove(e) {
+	if (swipeBlocked) return;
 	if (!isFullscreenActive() && !document.getElementById("swipe").checked) return;
 	
 	// Prevent default scrolling behavior during swipe
@@ -2241,7 +2301,7 @@ function handleTouchMove(e) {
 	const deltaY = Math.abs(touch.clientY - touchStartY);
 	
 	// If horizontal swipe is more significant than vertical, prevent vertical scrolling
-	if (deltaX > deltaY && deltaX > 20) {
+	if (deltaX > deltaY && deltaX > 20 && e.cancelable) {
 		e.preventDefault();
 	}
 }
@@ -2252,18 +2312,23 @@ function handleTouchMove(e) {
  * @param {TouchEvent} e - Touch event
  */
 function handleTouchEnd(e) {
+	if (swipeBlocked) return;
 	const touch = e.changedTouches[0];
 	touchEndX = touch.clientX;
 	touchEndY = touch.clientY;
 	
-	const deltaX = touchEndX - touchStartX;
-	const deltaY = touchEndY - touchStartY;
+	const isLandscapeFullscreen = isFullscreenActive();
+	// A comic turned sideways is swiped in the reader's orientation, not the screen's
+	const { x: deltaX, y: deltaY } = VIEW_MODE.toReaderAxes(
+		touchEndX - touchStartX,
+		touchEndY - touchStartY,
+		isLandscapeFullscreen && document.getElementById('rotated-comic').classList.contains('is-rotated')
+	);
 	const deltaTime = Date.now() - touchStartTime;
 	
 	const absX = Math.abs(deltaX);
 	const absY = Math.abs(deltaY);
 	
-	const isLandscapeFullscreen = isFullscreenActive();
 	if (!isLandscapeFullscreen && !document.getElementById("swipe").checked) return;
 	
 	// Check if the swipe is valid (meets distance and time requirements)
@@ -2300,7 +2365,7 @@ function handleTouchEnd(e) {
         // Swipe left -> Next
         if (canNavigate('next')) NextClick();
       }
-    } else if (absY > absX && absY > CONFIG.SWIPE_MIN_DISTANCE) {
+    } else if (absY > absX && absY > CONFIG.SWIPE_MIN_DISTANCE && !VIEW_MODE.isPageScrollable()) {
       // Vertical swipe
       if (deltaY > 0) {
         // Swipe down -> Random
@@ -2318,34 +2383,28 @@ document.addEventListener('touchstart', handleTouchStart, { passive: false });
 document.addEventListener('touchmove', handleTouchMove, { passive: false });
 document.addEventListener('touchend', handleTouchEnd, { passive: true });
 
-// Add click handler for comic → landscape fullscreen on non-PWA or iOS
-(function() {
-  const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || 
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const isNonPWA = !isAppInstalled();
-  
-  if (isIOS || isNonPWA) {
-    document.getElementById('comic')?.addEventListener('click', function(e) {
-      if (isFullscreenActive()) return;
-      if (this.className.includes('normal')) {
-        e.preventDefault();
-        Rotate();
-      }
-    });
-  }
-})();
+// Tapping the comic opens it sideways where turning the phone alone may not
+if (VIEW_MODE.canTapToRotate(isAppInstalled())) {
+  document.getElementById('comic')?.classList.add('tappable');
+  document.getElementById('comic')?.addEventListener('click', function(e) {
+    if (isFullscreenActive()) return;
+    if (this.className.includes('normal') && Date.now() - lastSwipeTime >= CONFIG.SWIPE_CLICK_DEBOUNCE_MS) {
+      e.preventDefault();
+      Rotate(true);
+    }
+  });
+}
 
-// Add orientation change listener
+// Turning a phone shows the comic in landscape; the rest of the app stays portrait
 window.addEventListener('orientationchange', function() {
   setTimeout(() => {
-    const orientation = screen.orientation?.type || '';
-    const isLandscape = orientation.includes('landscape') || Math.abs(window.orientation) === 90;
+    const isLandscape = VIEW_MODE.isDeviceLandscape();
     const rotatedComic = document.getElementById('rotated-comic');
 
     if (isLandscape) {
       if (!isFullscreenActive()) {
         const comic = document.getElementById('comic');
-        if (comic && comic.className.includes('normal')) {
+        if (VIEW_MODE.isPhone() && comic && comic.className.includes('normal')) {
           Rotate();
         }
       } else if (rotatedComic) {
@@ -2890,53 +2949,9 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 });
 
-// Helper function to maximize image size for rotated images
+// Sizes the fullscreen comic, turning it sideways on a portrait screen
 function maximizeRotatedImage(imgElement) {
-  // Get viewport dimensions
-  const viewportHeight = window.innerHeight;
-  const viewportWidth = window.innerWidth;
-  
-  // Get natural dimensions of the image
-  const naturalWidth = imgElement.naturalWidth;
-  const naturalHeight = imgElement.naturalHeight;
-  
-  // If natural dimensions are not available, do nothing
-  if (!naturalWidth || !naturalHeight) {
-    return;
-  }
-  
-  // Landscape fullscreen uses the image's natural dimensions (no rotation)
-  const displayWidth = naturalWidth;
-  const displayHeight = naturalHeight;
-  
-  // Calculate the scale factor needed to fit the image within the viewport
-  let scale;
-  if (displayWidth / displayHeight > viewportWidth / viewportHeight) {
-    // Image is wider than viewport (relative to aspect ratios)
-    scale = viewportWidth / displayWidth;
-  } else {
-    // Image is taller than viewport (relative to aspect ratios)
-    scale = viewportHeight / displayHeight;
-  }
-  
-  // Make the image slightly smaller (90% of the calculated size)
-  scale = scale * CONFIG.ROTATED_IMAGE_SCALE;
-  
-  // Apply dimension with calculated scale
-  imgElement.style.width = `${naturalWidth * scale}px`;
-  imgElement.style.height = `${naturalHeight * scale}px`;
-  
-  // Position element
-  imgElement.style.position = 'fixed';
-  
-  // In landscape mode, position higher to avoid toolbar overlap
-  imgElement.style.top = '40%';
-  imgElement.style.left = '50%';
-  imgElement.style.transformOrigin = 'center center';
-  imgElement.style.maxWidth = 'none';
-  imgElement.style.maxHeight = 'none';
-  imgElement.style.zIndex = '10001'; // Higher than the overlay
-  imgElement.style.boxShadow = '0 5px 15px rgba(0,0,0,0.3)';
+  VIEW_MODE.fitFullscreenImage(imgElement, CONFIG.ROTATED_IMAGE_SCALE);
 }
 
 /* Positions the main toolbar centered between logo and comic image
@@ -3033,8 +3048,12 @@ function makeMainToolbarDraggable(toolbar) {
 // KEYBOARD SHORTCUTS
 // ========================================
 document.addEventListener('keydown', function(e) {
-  // Don't trigger shortcuts when typing in input fields
-  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') {
+  // Don't trigger shortcuts when typing, or hijack browser shortcuts like Ctrl+F and Ctrl+R
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.ctrlKey || e.metaKey || e.altKey) {
+    return;
+  }
+  // Space must still press the focused button or link
+  if (e.key === ' ' && e.target.closest?.('button, a, summary')) {
     return;
   }
   
@@ -3042,6 +3061,8 @@ document.addEventListener('keydown', function(e) {
   const handledKeys = ['ArrowLeft', 'ArrowRight', 'Home', 'End', ' ', 'r', 'R', 'f', 'F'];
   if (handledKeys.includes(e.key)) {
     e.preventDefault();
+    // Holding a key down would request a comic per auto-repeat
+    if (e.repeat) return;
   }
   
   switch(e.key) {

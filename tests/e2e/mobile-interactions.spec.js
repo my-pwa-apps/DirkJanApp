@@ -28,8 +28,77 @@ async function setOrientation(page, type) {
   }, type);
 }
 
-test.beforeEach(async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+// A real phone profile: desktop emulation always reports a landscape screen orientation
+test.use({
+  userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36',
+  viewport: { width: 390, height: 844 },
+  isMobile: true,
+  hasTouch: true
+});
+
+test('tapping the strip in a phone browser shows it sideways until tapped again', async ({ page }) => {
+  await page.route('**/*wp-content*', route => route.fulfill({
+    status: 200,
+    contentType: 'image/svg+xml',
+    headers: { 'Access-Control-Allow-Origin': '*' },
+    body: `<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="476"><!--${' '.repeat(600)}--><rect width="1440" height="476" fill="#ccc"/></svg>`
+  }));
+  const result = await openApp(page);
+  const comic = page.locator('#comic');
+  const shell = page.locator('#fullscreen-shell');
+  const fullscreenComic = page.locator('#rotated-comic');
+
+  await comic.click();
+  await expect(fullscreenComic).toHaveClass(/is-rotated/);
+  // Poll: the strip turns with a short transition
+  await expect.poll(async () => {
+    const box = await fullscreenComic.boundingBox();
+    return box.height > box.width * 2 && box.height > 700;
+  }).toBe(true);
+
+  // Sideways, "swipe left" for the reader is an upward swipe on the screen
+  await page.waitForTimeout(400);
+  await swipe(page, 200, 600, 200, 200);
+  await expect(page.locator('#DatePicker')).toHaveValue('2026-05-04');
+
+  await page.waitForTimeout(600);
+  await page.locator('#comic-overlay').click({ position: { x: 5, y: 5 } });
+  await expect(shell).toHaveAttribute('hidden', '');
+  expect(result.errors).toEqual([]);
+});
+
+test('turning the phone while the next strip loads still shows that strip', async ({ page }) => {
+  const result = await openApp(page);
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/-/comic-metadata?date=20260501', async route => {
+    await held;
+    await route.fallback();
+  });
+  await page.locator('#Previous').click();
+  await setOrientation(page, 'landscape-primary');
+  await expect(page.locator('#fullscreen-shell')).not.toHaveAttribute('hidden');
+  const before = await page.locator('#rotated-comic').getAttribute('src');
+  release();
+  await expect(page.locator('#comic-announcer')).toHaveText(/01-05-2026 geladen/);
+  await expect(page.locator('#rotated-comic')).not.toHaveAttribute('src', before);
+  expect(result.errors).toEqual([]);
+});
+
+test('swipes that start on the toolbar do not change the comic', async ({ page }) => {
+  const result = await openApp(page);
+  await page.locator('.toolbar').evaluate(toolbar => {
+    const touch = (type, x, property) => {
+      const event = new Event(type, { bubbles: true });
+      Object.defineProperty(event, property, { value: [{ clientX: x, clientY: 200 }] });
+      toolbar.dispatchEvent(event);
+    };
+    touch('touchstart', 330, 'touches');
+    touch('touchend', 40, 'changedTouches');
+  });
+  await page.waitForTimeout(400);
+  await expect(page.locator('#DatePicker')).toHaveValue('2026-05-02');
+  expect(result.errors).toEqual([]);
 });
 
 test('portrait swipes navigate both directions and disabled swipe stays put', async ({ page }) => {

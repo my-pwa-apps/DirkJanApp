@@ -25,6 +25,20 @@
     display: none;
 }
 
+.comic-date {
+    display: table;
+    margin: 0 auto 16px;
+    padding: 4px 14px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.6);
+    color: #fff;
+    font-size: 14px;
+}
+
+.comic-date:empty {
+    display: none;
+}
+
 .offline-page {
     display: flex;
     flex-direction: column;
@@ -88,6 +102,8 @@
 html {
     height: 100%;
     min-height: 100vh;
+    /* dvh: with the address bar showing, 100vh would make every page scroll and swallow swipes */
+    min-height: 100dvh;
     overscroll-behavior: none;
 }
 
@@ -95,10 +111,12 @@ body {
     background: linear-gradient(to bottom, #000000, #d0d0d0) fixed no-repeat;
     background-size: 100% 100vh;
     min-height: 100vh;
+    min-height: 100dvh;
     font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
     color: black;
     margin: 0;
-    padding: 0;
+    padding: 0 0 24px;
+    box-sizing: border-box;
     overflow-x: hidden;
     overscroll-behavior: none;
 }
@@ -129,9 +147,12 @@ label {
 
 .logo img {
     width: 100%;
-    max-width: 100%;
+    max-width: 560px;
     height: auto;
+    max-height: 18vh;
+    object-fit: contain;
     display: block;
+    margin: 0 auto;
 }
 input {
     margin: 5px;
@@ -388,11 +409,14 @@ input[type="date"]:focus-visible {
     max-width: 100%;
     height: auto;
     display: block;
-    margin: 0 0 20px 0;
+    margin: 0 0 12px 0;
     padding: 0;
-    cursor: pointer;
     pointer-events: auto;
     position: relative;
+}
+
+#comic.tappable {
+    cursor: pointer;
 }
 
 .fullscreen-landscape {
@@ -429,6 +453,9 @@ input[type="date"]:focus-visible {
                 inset 0 1px 0 rgba(255, 255, 255, 0.8);
     width: 320px;
     max-width: 90vw;
+    /* Keep the header and every option reachable on short screens */
+    max-height: calc(100vh - 32px);
+    max-height: calc(100dvh - 32px);
     z-index: 10000;
     display: none;
     flex-direction: column;
@@ -498,6 +525,8 @@ input[type="date"]:focus-visible {
     display: flex;
     flex-direction: column;
     gap: 20px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 .setting-item {
@@ -579,11 +608,16 @@ input[type="date"]:focus-visible {
 }
 
 .setting-radio-option input[type="radio"] {
+    /* The global input styling hides the native radio dot */
+    -webkit-appearance: radio;
+    appearance: auto;
     accent-color: #F09819;
     cursor: pointer;
     flex-shrink: 0;
     height: 18px;
     margin: 0;
+    opacity: 1;
+    padding: 0;
     width: 18px;
 }
 
@@ -820,8 +854,9 @@ input[type="date"]:focus-visible {
 
 .comic-wrapper {
     position: relative;
-    width: 100vw;
-    margin-left: calc(-50vw + 50%);
+    /* Full width on phones, but never wider than a readable strip on large screens */
+    width: min(100vw, 1100px);
+    margin-left: calc(50% - min(50vw, 550px));
     overflow: hidden;
 }
 
@@ -915,6 +950,23 @@ input[type="date"]:focus-visible {
     transform: translate(calc(-50% - 100vw - 20px), -50%) !important;
 }
 
+/* Portrait screens show the strip turned sideways; slides follow the reader's orientation */
+#rotated-comic.fullscreen-landscape.is-rotated {
+    transform: translate(-50%, -50%) rotate(90deg);
+}
+
+#rotated-comic.fullscreen-landscape.is-rotated.slide-out-left,
+#fullscreen-shell .rotated-comic-outgoing.fullscreen-landscape.is-rotated.slide-out-left,
+#rotated-comic.fullscreen-landscape.is-rotated.slide-in-right {
+    transform: translate(-50%, calc(-50% - 100vh - 20px)) rotate(90deg) !important;
+}
+
+#rotated-comic.fullscreen-landscape.is-rotated.slide-out-right,
+#fullscreen-shell .rotated-comic-outgoing.fullscreen-landscape.is-rotated.slide-out-right,
+#rotated-comic.fullscreen-landscape.is-rotated.slide-in-left {
+    transform: translate(-50%, calc(-50% + 100vh + 20px)) rotate(90deg) !important;
+}
+
 /* Outgoing rotated comic clone for filmstrip effect */
 .rotated-comic-outgoing {
     pointer-events: none;
@@ -976,7 +1028,6 @@ input[type="date"]:focus-visible {
 
 img#comic.loading {
     opacity: 0.3;
-    cursor: pointer;
     pointer-events: auto;
 }
 
@@ -1360,7 +1411,7 @@ body:has(#fullscreen-shell:not([hidden])) .app-footer {
 /* PWA install button */
 .pwa-install-button {
     position: fixed;
-    bottom: 10px;
+    bottom: 28px;
     right: 10px;
     padding: 10px 20px;
     background-color: #F09819;

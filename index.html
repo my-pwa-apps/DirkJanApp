@@ -127,13 +127,15 @@
             <img id="comic" class="normal" alt="DirkJan strip laden..." fetchpriority="high" decoding="async">
             <div id="comic-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
             <div id="comic-status" class="comic-status" role="status" aria-live="polite" aria-atomic="true" hidden>
-                <span id="comic-status-message"></span>
+                <span id="comic-status-message"></span><span id="comic-countdown" aria-hidden="true"></span>
                 <div class="comic-status-actions">
                     <button type="button" id="retryComic" class="settings-action-btn">Opnieuw proberen</button>
                     <button type="button" id="latestComic" class="settings-action-btn">Naar nieuwste</button>
                 </div>
             </div>
         </div>
+
+        <p id="comic-date" class="comic-date"></p>
 
         <div class="settings-icons-container" role="group" aria-label="Acties">
             <button id="darkmode" class="icon-button" aria-label="Donkere modus" title="Donkere modus" aria-pressed="false">
@@ -225,6 +227,8 @@
     <script src="./comic-loader.js"></script>
     <script src="./toolbar.js"></script>
     <script src="./animation-utils.js"></script>
+    <script src="./latest-comic.js"></script>
+    <script src="./view-mode.js"></script>
     <script src="./app.js"></script>
     <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "e1b02b3fe1fe45f2addaf5622cf2fcb3"}'></script>
 </body>

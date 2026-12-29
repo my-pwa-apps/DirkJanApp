@@ -5,9 +5,11 @@ const appModuleGlobals = {
   COMIC_ANIMATION: 'readonly',
   COMIC_LOADER: 'readonly',
   DATE_UTILS: 'readonly',
+  LATEST_COMIC: 'readonly',
   STORAGE: 'readonly',
   TELEMETRY: 'readonly',
   TOOLBAR: 'readonly',
+  VIEW_MODE: 'readonly',
   createDateUtils: 'readonly',
   createStorageAdapter: 'readonly',
   createTelemetry: 'readonly'

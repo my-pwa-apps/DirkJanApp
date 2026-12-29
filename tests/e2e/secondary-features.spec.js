@@ -73,7 +73,7 @@ test('share fallback exposes manual copy content without Web Share or clipboard'
   });
   await page.locator('#share').click();
   expect(promptData.type).toBe('prompt');
-  expect(promptData.defaultValue).toContain('2026-05-02');
+  expect(promptData.defaultValue).toContain('zaterdag 2 mei 2026');
   expect(result.errors).toEqual([]);
 });
 
@@ -108,9 +108,9 @@ test('share uses the comic on screen while another date is still loading', async
     await prompt.dismiss();
   });
   await page.locator('#share').click();
-  await expect.poll(() => promptValue).toContain('2026-05-02');
+  await expect.poll(() => promptValue).toContain('zaterdag 2 mei 2026');
   expect(promptValue).toContain('20260502-dirkjan-test.png');
-  expect(promptValue).not.toContain('2026-04-20');
+  expect(promptValue).not.toContain('20 april');
   expect(result.errors).toEqual([]);
 });
 

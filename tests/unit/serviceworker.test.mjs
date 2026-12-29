@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import vm from 'node:vm';
 
 const source = await readFile(new URL('../../serviceworker.js', import.meta.url), 'utf8');
 
@@ -54,6 +55,25 @@ test('navigations use bounded network-first loading with an offline fallback', (
   assert.match(source, /function fetchWithTimeout\(request\)/);
   assert.match(source, /networkFirstStrategy\(request, RUNTIME_CACHE, null, MAX_RUNTIME_CACHE_SIZE\)/);
   assert.match(source, /function enforceCacheLimit\(cache, maxSize\)/);
+});
+
+test('the comic cache never keeps an error page served with status 200', async () => {
+  const stored = [];
+  let contentType = 'text/html';
+  const context = vm.createContext({
+    URL, Response, AbortController, setTimeout, clearTimeout,
+    self: { addEventListener: () => {} },
+    caches: { open: async () => ({ match: async () => undefined, put: async url => stored.push(url), keys: async () => [] }) },
+    fetch: async () => new Response('body', { headers: { 'content-type': contentType } })
+  });
+  vm.runInContext(source, context);
+  const request = { url: 'https://proxy.example/?https%3A%2F%2Fdirkjan.nl%2Fwp-content%2Fuploads%2Fa.png' };
+
+  await context.cacheFirstComic(request);
+  assert.equal(stored.length, 0);
+  contentType = 'image/png';
+  await context.cacheFirstComic(request);
+  assert.equal(stored.length, 1);
 });
 
 test('update flow supports skip waiting and version messages', () => {

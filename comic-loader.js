@@ -196,7 +196,8 @@
 
     return Object.freeze({
       fetch: fetchShared,
-      isCoolingDown: () => remainingCooldown() > 0
+      isCoolingDown: () => remainingCooldown() > 0,
+      remainingCooldownMs: remainingCooldown
     });
   }
 
@@ -443,6 +444,7 @@
   }
 
   global.COMIC_LOADER = Object.freeze({
+    delay: waitForRetry,
     createRequestCoordinator,
     fetchWithRateLimitRetry,
     extractComicImageUrl,
